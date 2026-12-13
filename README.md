@@ -42,7 +42,7 @@ await tinker.setAttributes({ plan_hint: 'annual', old_key: null });
 
 `setAttributes` rejects keys starting with `$` with 403 `RESERVED_ATTRIBUTE`; those are set from the server only.
 
-Errors are `errors.ApiError` (with `errorCode`, `status`, `requestId`), `errors.FeatureNotSupportedError` or `errors.NetworkError`, matching the server SDKs.
+Errors are `errors.ApiError` (with `errorCode`, `status`, `requestId`), `errors.FeatureNotSupportedError` or `errors.NetworkError`, matching the server SDKs. An empty customer token throws `errors.TinkerError` with code `INVALID_TOKEN`.
 
 ## Purchases
 

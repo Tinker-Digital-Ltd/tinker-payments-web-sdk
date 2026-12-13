@@ -81,6 +81,9 @@ export default class TinkerClient {
         });
       return await this.pending;
     } catch (error) {
+      if (error instanceof TinkerError) {
+        throw error;
+      }
       throw new NetworkError(`Failed to communicate with Tinker API: ${errorMessage(error)}`, error);
     }
   }

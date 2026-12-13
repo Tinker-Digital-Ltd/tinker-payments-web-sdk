@@ -149,6 +149,6 @@ test('baseUrl override gets /v1 appended once', async () => {
 
 test('empty customer token and non-pk_ public key are rejected', async () => {
   const client = new TinkerClient({ publicKey: 'pk_live_abc', getCustomerToken: async () => '', fetch: async () => new Response('{}') });
-  await assert.rejects(client.getCustomerInfo(), errors.TinkerError);
+  await assert.rejects(client.getCustomerInfo(), { code: 'INVALID_TOKEN' });
   assert.throws(() => new TinkerClient({ publicKey: 'sk_live_abc', getCustomerToken: async () => 't' }), errors.TinkerError);
 });
