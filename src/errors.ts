@@ -81,8 +81,17 @@ export class FeatureNotSupportedError extends ApiError {
   }
 }
 
+const ACTION_MESSAGES: Record<string, string> = {
+  USE_STORE_BILLING: 'Digital products in a native app are bought with the App Store or Google Play. Use the store purchase instead of Tinker Pay.',
+  STORE_BILLED_SUBSCRIPTION: "This subscription is billed by the App Store or Google Play. Open the store's subscription management to cancel it."
+};
+
 export function apiError(message: string, status?: number, details?: unknown, headers?: { get(name: string): string | null }): ApiError {
   const error = new ApiError(message, status, details, headers);
+  const action = error.errorCode ? ACTION_MESSAGES[error.errorCode] : undefined;
+  if (action) {
+    error.message = action;
+  }
   return error.errorCode === 'FEATURE_NOT_SUPPORTED' ? new FeatureNotSupportedError(message, status, details, headers) : error;
 }
 

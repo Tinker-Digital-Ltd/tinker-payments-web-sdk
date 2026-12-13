@@ -1,17 +1,45 @@
-import { ApiError, NetworkError, TinkerError, apiError } from './errors';
+import { ApiError, InvalidPayloadError, NetworkError, TinkerError, apiError } from './errors';
 import { resolveBaseUrl, resolvePaywallUrl } from './config';
+import { SDK_VERSION } from './version';
 import {
   errorMessage,
+  isFinal,
   isJsonObject,
   type ApiEnvelope,
   type CustomerAttributes,
   type CustomerInfo,
   type CustomerOfferings,
+  type PayOptions,
+  type Payment,
+  type PaymentMethod,
+  type PaymentMethodsOptions,
   type EntitlementStatus,
   type PaywallUrlOptions,
   type TinkerClientOptions,
-  type TinkerFetch
+  type TinkerFetch,
+  type WaitForPaymentOptions
 } from './types';
+
+const PAY_ATTEMPTS = 5;
+const PAY_RETRY_MS = 1000;
+
+const delay = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      return reject(signal.reason);
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+
+const newIdempotencyKey = (): string => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 export default class TinkerClient {
   private readonly publicKey: string;
@@ -53,6 +81,74 @@ export default class TinkerClient {
     return this.request<CustomerInfo>('POST', 'client/attributes', { attributes });
   }
 
+  async getPaymentMethods({ currency, country }: PaymentMethodsOptions = {}): Promise<PaymentMethod[]> {
+    const query = new URLSearchParams();
+    if (currency) {
+      query.set('currency', currency);
+    }
+    if (country) {
+      query.set('country', country);
+    }
+    const suffix = query.toString() ? `?${query}` : '';
+    const { methods } = await this.request<{ methods: PaymentMethod[] }>('GET', `client/payment_methods${suffix}`);
+    return methods.filter((method) => method.completes !== 'wallet');
+  }
+
+  async pay(options: PayOptions): Promise<Payment> {
+    const { method, details, returnUrl, presentedOfferingId } = options;
+    if (method.completes === 'redirect' && !returnUrl) {
+      throw new InvalidPayloadError(`returnUrl is required to pay with ${method.method}`);
+    }
+    const body = {
+      ...('productId' in options ? { product_id: options.productId } : { offering: options.offering, package: options.package }),
+      method: method.method,
+      ...details,
+      return_url: returnUrl,
+      presented_offering_id: presentedOfferingId
+    };
+    const headers = { 'Idempotency-Key': newIdempotencyKey() };
+    for (let attempt = 1; ; attempt++) {
+      let payment: Payment | undefined;
+      try {
+        const result = await this.request<Payment>('POST', 'client/payments', body, headers);
+        payment = result.type ? result : undefined;
+      } catch (error) {
+        if (!(error instanceof NetworkError) || attempt === PAY_ATTEMPTS) {
+          throw error;
+        }
+      }
+      if (payment) {
+        return payment;
+      }
+      if (attempt === PAY_ATTEMPTS) {
+        throw new TinkerError('The payment is still being processed; check its status before trying again', 'PAYMENT_IN_PROGRESS');
+      }
+      await delay(PAY_RETRY_MS);
+    }
+  }
+
+  getPayment(id: string): Promise<Payment> {
+    return this.request<Payment>('GET', `client/payments/${encodeURIComponent(id)}`);
+  }
+
+  getSubscription(id: string): Promise<Payment> {
+    return this.request<Payment>('GET', `client/subscriptions/${encodeURIComponent(id)}`);
+  }
+
+  async waitForPayment(payment: Payment, { timeoutMs = 120000, intervalMs = 2500, signal }: WaitForPaymentOptions = {}): Promise<Payment> {
+    const deadline = Date.now() + timeoutMs;
+    let latest = payment;
+    while (!isFinal(latest.status) && Date.now() < deadline) {
+      await delay(Math.min(intervalMs, deadline - Date.now()), signal);
+      latest = await (payment.type === 'subscription' ? this.getSubscription(payment.id) : this.getPayment(payment.id));
+    }
+    return latest;
+  }
+
+  cancelSubscription(id: string): Promise<CustomerInfo> {
+    return this.request<CustomerInfo>('POST', `client/subscriptions/${encodeURIComponent(id)}/cancel`);
+  }
+
   async paywallUrl({ returnUrl, offering }: PaywallUrlOptions): Promise<string> {
     const url = new URL(this.paywallUrlBase);
     url.searchParams.set('pk', this.publicKey);
@@ -88,10 +184,10 @@ export default class TinkerClient {
     }
   }
 
-  private async request<T>(method: string, path: string, data?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, data?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
     const token = await this.currentToken();
     try {
-      return await this.send<T>(method, path, data, token);
+      return await this.send<T>(method, path, data, token, extraHeaders);
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401 || error.errorCode !== 'TOKEN_INVALID') {
         throw error;
@@ -99,11 +195,11 @@ export default class TinkerClient {
       if (this.token === token) {
         this.token = null;
       }
-      return await this.send<T>(method, path, data, await this.currentToken());
+      return await this.send<T>(method, path, data, await this.currentToken(), extraHeaders);
     }
   }
 
-  private async send<T>(method: string, path: string, data: unknown, token: string): Promise<T> {
+  private async send<T>(method: string, path: string, data: unknown, token: string, extraHeaders?: Record<string, string>): Promise<T> {
     try {
       const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method,
@@ -111,7 +207,9 @@ export default class TinkerClient {
           'X-Public-Key': this.publicKey,
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'X-Tinker-SDK': `web/${SDK_VERSION}`,
+          ...extraHeaders
         },
         body: data === undefined ? undefined : JSON.stringify(data)
       });

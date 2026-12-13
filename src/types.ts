@@ -39,8 +39,8 @@ export interface EntitlementStatus {
   identifier: string;
   is_active: boolean;
   will_renew: boolean;
-  period_type: 'NORMAL' | 'TRIAL' | 'PROMOTIONAL';
-  store: string | null;
+  period_type: 'NORMAL' | 'TRIAL' | 'INTRO' | 'PROMOTIONAL';
+  store: 'APP_STORE' | 'PLAY_STORE' | (string & {}) | null;
   product_identifier: string | null;
   latest_purchase_date: string | null;
   original_purchase_date: string | null;
@@ -70,6 +70,7 @@ export interface CustomerInfo {
     store: string | null;
   }[];
   attributes: JsonObject;
+  app_account_token: string;
 }
 
 export interface Product {
@@ -79,6 +80,9 @@ export interface Product {
   price: number;
   currency: string;
   access_period: string | null;
+  product_type?: 'consumable' | 'non_consumable';
+  store_product_ids: { APP_STORE?: string; PLAY_STORE?: string };
+  digital: boolean;
   is_active: boolean;
   created_at: string;
 }
@@ -92,6 +96,80 @@ export interface CustomerOfferings {
     packages: { identifier: string; billing_period: string | null; product: Product }[];
   }[];
   experiment: { id: string; variant: 'control' | 'treatment' } | null;
+}
+
+export interface PaymentMethod {
+  method: string;
+  name: string;
+  fields: { name: string; required: boolean }[];
+  completes: 'redirect' | 'await_customer' | 'wallet';
+}
+
+export interface PaymentMethodsOptions {
+  currency?: string;
+  country?: string;
+}
+
+export type PaymentStatus =
+  | 'pending'
+  | 'success'
+  | 'captured'
+  | 'authorised'
+  | 'failed'
+  | 'expired'
+  | 'cancelled'
+  | 'blocked'
+  | 'refunded'
+  | 'partially_refunded'
+  | 'reversed';
+
+export type NextAction =
+  | { type: 'redirect'; url: string }
+  | { type: 'await_customer' }
+  | { type: 'wallet'; client_secret: string; publishable_key: string }
+  | { type: 'none' };
+
+export interface Payment {
+  id: string;
+  type: 'payment' | 'subscription';
+  status: PaymentStatus;
+  amount: number;
+  currency: string;
+  method: string;
+  product_id: string;
+  entitlement_ids: string[];
+  next_action?: NextAction;
+  created_at: string;
+}
+
+export interface PaymentDetails {
+  phone?: string;
+  email?: string;
+  name?: string;
+  country?: string;
+}
+
+export type PayOptions = {
+  method: PaymentMethod;
+  details?: PaymentDetails;
+  returnUrl?: string;
+  presentedOfferingId?: string;
+} & ({ productId: string } | { offering: string; package: string });
+
+export interface WaitForPaymentOptions {
+  timeoutMs?: number;
+  intervalMs?: number;
+  signal?: AbortSignal;
+}
+
+const UNPAID_FINAL: PaymentStatus[] = ['failed', 'expired', 'cancelled', 'blocked', 'refunded', 'partially_refunded', 'reversed'];
+
+export function isPaid(status: PaymentStatus): boolean {
+  return status === 'success' || status === 'captured' || status === 'authorised';
+}
+
+export function isFinal(status: PaymentStatus): boolean {
+  return isPaid(status) || UNPAID_FINAL.includes(status);
 }
 
 export type CustomerAttributes = Record<string, string | null>;
