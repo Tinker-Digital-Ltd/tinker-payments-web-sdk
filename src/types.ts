@@ -81,6 +81,7 @@ export interface Product {
   price: number;
   currency: string;
   access_period: string | null;
+  billing_prices?: Record<string, number>;
   product_type?: 'consumable' | 'non_consumable';
   store_product_ids: { APP_STORE?: string; PLAY_STORE?: string };
   digital: boolean;
@@ -94,7 +95,7 @@ export interface CustomerOfferings {
     identifier: string;
     display_name: string;
     metadata: JsonObject | null;
-    packages: { identifier: string; billing_period: string | null; product: Product }[];
+    packages: { identifier: string; billing_period: string | null; price: number; currency: string; product: Product }[];
   }[];
   experiment: { id: string; variant: 'control' | 'treatment' } | null;
 }
@@ -127,7 +128,7 @@ export type PaymentStatus =
 export type NextAction =
   | { type: 'redirect'; url: string }
   | { type: 'await_customer' }
-  | { type: 'wallet'; client_secret: string; publishable_key: string }
+  | { type: 'wallet'; client_secret: string; publishable_key: string; country?: string; merchant_name?: string; return_url?: string }
   | { type: 'none' };
 
 export interface Payment {

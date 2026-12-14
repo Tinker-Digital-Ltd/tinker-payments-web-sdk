@@ -11,7 +11,7 @@ interface Call {
   body: unknown;
 }
 
-type Reply = { status: number; body: unknown } | Error;
+type Reply = { status: number; body: unknown; headers?: Record<string, string> } | Error;
 
 function setup(responses: Reply[]) {
   const calls: Call[] = [];
@@ -23,7 +23,7 @@ function setup(responses: Reply[]) {
     if (response instanceof Error) {
       throw response;
     }
-    return { status: response.status, text: async () => JSON.stringify(response.body), headers: new Headers() };
+    return { status: response.status, text: async () => JSON.stringify(response.body), headers: new Headers(response.headers) };
   };
   const client = new TinkerClient({ publicKey: 'pk_live_abc', fetch, getCustomerToken: async () => `token${++tokens}` });
   return { client, calls };
@@ -238,6 +238,21 @@ test('waitForPayment returns the last object on timeout', async () => {
   const result = await client.waitForPayment(awaitPayment, { timeoutMs: 60, intervalMs: 20 });
   assert.equal(result.status, 'pending');
   assert.ok(calls.length >= 1 && calls.length <= 4);
+});
+
+test('waitForPayment keeps polling through network errors, 429 and 5xx, honouring Retry-After', async () => {
+  const limited = { ...fail(429, 'RATE_LIMITED', 'Slow down'), headers: { 'Retry-After': '0.05' } };
+  const { client, calls } = setup([new Error('offline'), fail(503, 'UNAVAILABLE', 'Down'), limited, ok(paidPayment)]);
+  const started = Date.now();
+  const result = await client.waitForPayment(awaitPayment, { intervalMs: 5 });
+  assert.equal(result.status, 'success');
+  assert.equal(calls.length, 4);
+  assert.ok(Date.now() - started >= 50);
+});
+
+test('waitForPayment still throws on other API errors', async () => {
+  const { client } = setup([fail(404, 'NOT_FOUND', 'No such payment')]);
+  await assert.rejects(client.waitForPayment(awaitPayment, { intervalMs: 5 }), { status: 404 });
 });
 
 test('waitForPayment uses the subscription route for subscriptions', async () => {

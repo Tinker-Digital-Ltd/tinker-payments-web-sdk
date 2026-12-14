@@ -138,9 +138,22 @@ export default class TinkerClient {
   async waitForPayment(payment: Payment, { timeoutMs = 120000, intervalMs = 2500, signal }: WaitForPaymentOptions = {}): Promise<Payment> {
     const deadline = Date.now() + timeoutMs;
     let latest = payment;
+    let wait = intervalMs;
     while (!isFinal(latest.status) && Date.now() < deadline) {
-      await delay(Math.min(intervalMs, deadline - Date.now()), signal);
-      latest = await (payment.type === 'subscription' ? this.getSubscription(payment.id) : this.getPayment(payment.id));
+      await delay(Math.min(wait, deadline - Date.now()), signal);
+      wait = intervalMs;
+      try {
+        latest = await (payment.type === 'subscription' ? this.getSubscription(payment.id) : this.getPayment(payment.id));
+      } catch (error) {
+        const transient = error instanceof NetworkError || (error instanceof ApiError && (error.status === 429 || (error.status ?? 0) >= 500));
+        if (!transient) {
+          throw error;
+        }
+        const retryAfter = error instanceof ApiError ? Number(error.retryAfter) : NaN;
+        if (retryAfter > 0) {
+          wait = Math.max(intervalMs, retryAfter * 1000);
+        }
+      }
     }
     return latest;
   }
