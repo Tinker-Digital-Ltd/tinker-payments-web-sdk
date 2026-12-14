@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { SDK_VERSION, TinkerClient, errors, isFinal, isPaid, type Payment, type PaymentMethod, type TinkerFetch } from '../src';
+import { SDK_VERSION, TinkerClient, errors, isFinal, isPaid, type Payment, type PaymentMethod, type PaymentStatus, type TinkerFetch } from '../src';
 
 interface Call {
   method?: string;
@@ -209,13 +209,23 @@ test('new methods refresh the token once on TOKEN_INVALID', async () => {
 });
 
 test('isPaid and isFinal', () => {
-  for (const status of ['success', 'captured', 'authorised'] as const) {
+  for (const status of ['success', 'captured', 'partially_refunded'] as const) {
     assert.ok(isPaid(status) && isFinal(status));
   }
-  for (const status of ['failed', 'expired', 'cancelled', 'blocked', 'refunded', 'partially_refunded', 'reversed'] as const) {
+  for (const status of ['failed', 'expired', 'cancelled', 'blocked', 'refunded', 'reversed'] as const) {
     assert.ok(!isPaid(status) && isFinal(status));
   }
-  assert.ok(!isPaid('pending') && !isFinal('pending'));
+  for (const status of ['pending', 'authorised', 'paused'] as const) {
+    assert.ok(!isPaid(status as PaymentStatus) && !isFinal(status as PaymentStatus));
+  }
+});
+
+test('waitForPayment keeps polling through authorised and an unknown status, then returns it on timeout', async () => {
+  const { client, calls } = setup([ok({ ...awaitPayment, status: 'authorised' }), ok({ ...awaitPayment, status: 'on_hold' }), ok(paidPayment)]);
+  assert.equal((await client.waitForPayment({ ...awaitPayment, status: 'authorised' }, { intervalMs: 5 })).status, 'success');
+  assert.equal(calls.length, 3);
+  const stuck = setup([ok({ ...awaitPayment, status: 'authorised' })]);
+  assert.equal((await stuck.client.waitForPayment(awaitPayment, { timeoutMs: 60, intervalMs: 20 })).status, 'authorised');
 });
 
 test('waitForPayment polls until paid', async () => {

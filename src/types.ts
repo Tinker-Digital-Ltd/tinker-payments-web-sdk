@@ -165,10 +165,11 @@ export interface WaitForPaymentOptions {
   signal?: AbortSignal;
 }
 
-const UNPAID_FINAL: PaymentStatus[] = ['failed', 'expired', 'cancelled', 'blocked', 'refunded', 'partially_refunded', 'reversed'];
+const PAID: string[] = ['success', 'captured', 'partially_refunded'];
+const UNPAID_FINAL: string[] = ['failed', 'expired', 'cancelled', 'blocked', 'refunded', 'reversed'];
 
 export function isPaid(status: PaymentStatus): boolean {
-  return status === 'success' || status === 'captured' || status === 'authorised';
+  return PAID.includes(status);
 }
 
 export function isFinal(status: PaymentStatus): boolean {

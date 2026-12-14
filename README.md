@@ -50,7 +50,7 @@ Purchases are started from your backend with the server SDK's payment initiate, 
 
 ## Pay with Tinker Pay
 
-Cards, mobile money and bank, through Tinker's own gateways. The SDK never navigates: your app decides when to send the browser to `next_action.url`. Use `isPaid` and `isFinal` on a payment's `status`.
+Cards, mobile money and bank, through Tinker's own gateways. The SDK never navigates: your app decides when to send the browser to `next_action.url`. Use `isPaid` and `isFinal` on a payment's `status`: `success`, `captured` and `partially_refunded` are paid; `failed`, `expired`, `cancelled`, `blocked`, `refunded` and `reversed` are final and not paid; `pending`, `authorised` (funds held, no access yet) and any status the SDK does not know mean keep waiting.
 
 ```ts
 import { isPaid } from 'tinker-payments-web-sdk';
@@ -84,7 +84,7 @@ const payment = await tinker.pay({ productId, method: mobileMoney, details: { ph
 const result = await tinker.waitForPayment(payment, { timeoutMs: 120000, signal });
 ```
 
-`waitForPayment` polls every `intervalMs` (2500) until the status is final or `timeoutMs` (120000) passes, then returns the last object; abort it with `signal`. `pay` keeps one `Idempotency-Key` across its own retries (network error or 202, up to 5 attempts, 1 s apart) and throws `TinkerError` `PAYMENT_IN_PROGRESS` if the payment is still running after that: check it before paying again.
+`waitForPayment` polls every `intervalMs` (2500) until the status is final or `timeoutMs` (120000) passes, then returns the last object (still `pending` or `authorised` on timeout); abort it with `signal`. `pay` keeps one `Idempotency-Key` across its own retries (network error or 202, up to 5 attempts, 1 s apart) and throws `TinkerError` `PAYMENT_IN_PROGRESS` if the payment is still running after that: check it before paying again.
 
 `cancelSubscription(id)` cancels a Tinker-billed subscription at period end and returns the customer info. A subscription bought in the App Store or Google Play answers `STORE_BILLED_SUBSCRIPTION`. Every request sends `X-Tinker-SDK: web/<version>`.
 
