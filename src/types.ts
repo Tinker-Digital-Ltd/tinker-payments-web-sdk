@@ -68,6 +68,7 @@ export interface CustomerInfo {
     product_identifier: string;
     purchase_date: string;
     store: string | null;
+    is_sandbox: boolean;
   }[];
   attributes: JsonObject;
   app_account_token: string;
