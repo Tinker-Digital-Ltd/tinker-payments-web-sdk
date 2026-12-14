@@ -14,7 +14,7 @@ concurrency: release-${{ github.ref_name }}
 jobs:
   npm:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     environment: npm
     env:
       PUBLISH: ${{ github.event_name == 'push' }}
@@ -61,7 +61,7 @@ jobs:
           PACKAGE: ${{ steps.package.outputs.name }}@${{ steps.package.outputs.version }}
           INTEGRITY: ${{ steps.pack.outputs.integrity }}
         run: |
-          for i in $(seq 1 30); do
+          for i in $(seq 1 120); do
             published=$(npm view "$PACKAGE" dist.integrity 2> /dev/null || true)
             [ -n "$published" ] && break
             sleep 10
