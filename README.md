@@ -100,3 +100,7 @@ The URL carries `pk`, `return_url` and the optional `offering` (omit it for the 
 ## Options
 
 - `fetch`: custom fetch implementation, useful for tests.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
