@@ -271,3 +271,18 @@ test('waitForPayment can be aborted', async () => {
   assert.equal(calls.length, 0);
   await assert.rejects(client.waitForPayment(awaitPayment, { signal: controller.signal }), { name: 'AbortError' });
 });
+
+test('pay retries INITIATION_UNAVAILABLE with the same key', async () => {
+  const { client, calls } = setup([fail(503, 'INITIATION_UNAVAILABLE', 'try again'), ok(awaitPayment, 201)]);
+  assert.deepEqual(await client.pay({ productId: 'p', method: mobileMoney }), awaitPayment);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].headers['Idempotency-Key'], calls[1].headers['Idempotency-Key']);
+});
+
+test('waitForPayment honours an HTTP-date Retry-After', async () => {
+  const limited = { ...fail(429, 'RATE_LIMIT_EXCEEDED', 'Slow down'), headers: { 'Retry-After': new Date(Date.now() + 2000).toUTCString() } };
+  const { client } = setup([limited, ok(paidPayment)]);
+  const started = Date.now();
+  await client.waitForPayment(awaitPayment, { intervalMs: 5 });
+  assert.ok(Date.now() - started >= 900);
+});

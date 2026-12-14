@@ -39,6 +39,8 @@ const delay = (ms: number, signal?: AbortSignal): Promise<void> =>
     signal?.addEventListener('abort', onAbort, { once: true });
   });
 
+const retryAfterMillis = (value: string | null): number => (value && Number.isFinite(Number(value)) ? Number(value) * 1000 : value ? Date.parse(value) - Date.now() : NaN);
+
 const newIdempotencyKey = (): string => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 export default class TinkerClient {
@@ -113,7 +115,8 @@ export default class TinkerClient {
         const result = await this.request<Payment>('POST', 'client/payments', body, headers);
         payment = result.type ? result : undefined;
       } catch (error) {
-        if (!(error instanceof NetworkError) || attempt === PAY_ATTEMPTS) {
+        const retryable = error instanceof NetworkError || (error instanceof ApiError && error.errorCode === 'INITIATION_UNAVAILABLE');
+        if (!retryable || attempt === PAY_ATTEMPTS) {
           throw error;
         }
       }
@@ -149,9 +152,9 @@ export default class TinkerClient {
         if (!transient) {
           throw error;
         }
-        const retryAfter = error instanceof ApiError ? Number(error.retryAfter) : NaN;
-        if (retryAfter > 0) {
-          wait = Math.max(intervalMs, retryAfter * 1000);
+        const retryAfterMs = error instanceof ApiError ? retryAfterMillis(error.retryAfter) : NaN;
+        if (retryAfterMs > 0) {
+          wait = Math.max(intervalMs, retryAfterMs);
         }
       }
     }
