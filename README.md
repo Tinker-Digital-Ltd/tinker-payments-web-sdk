@@ -95,7 +95,7 @@ const url = await tinker.paywallUrl({ returnUrl: 'https://app.example.com/after-
 window.location.assign(url);
 ```
 
-The URL carries `pk`, the current customer token, `return_url` and the optional `offering` (omit it for the current offering), all URL-encoded. `returnUrl` must be `https`, or `http://localhost`. The customer comes back to `returnUrl` with `package`, `offering`, `product_id` and `billing_period` appended. Pass `paywallBaseUrl` to override the site origin (default `https://tinkerpayments.com`, path `/paywall`).
+The URL carries `pk`, `return_url` and the optional `offering` (omit it for the current offering) in the query, and the current customer token in the fragment (`#token=…`), which browsers never send to servers or in the `Referer` header; all URL-encoded. Do not log or store the URL. `returnUrl` must be `https`, or `http://localhost`. The customer comes back to `returnUrl` with `package`, `offering`, `product_id` and `billing_period` appended. Pass `paywallBaseUrl` to override the site origin (default `https://tinkerpayments.com`, path `/paywall`).
 
 ## Options
 

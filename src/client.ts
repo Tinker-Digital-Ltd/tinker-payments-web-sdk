@@ -179,11 +179,11 @@ export default class TinkerClient {
   async paywallUrl({ returnUrl, offering }: PaywallUrlOptions): Promise<string> {
     const url = new URL(this.paywallUrlBase);
     url.searchParams.set('pk', this.publicKey);
-    url.searchParams.set('token', await this.currentToken());
     url.searchParams.set('return_url', returnUrl);
     if (offering) {
       url.searchParams.set('offering', offering);
     }
+    url.hash = `token=${encodeURIComponent(await this.currentToken())}`;
     return url.toString();
   }
 

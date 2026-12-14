@@ -71,14 +71,24 @@ test('paywallUrl encodes the hosted paywall parameters and honours paywallBaseUr
   assert.equal(url.origin + url.pathname, 'https://tinkerpayments.com/paywall');
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     pk: 'pk_live_abc',
-    token: 'token1',
     return_url: 'https://app.test/back?a=1&b=2',
     offering: 'big deal'
   });
+  assert.equal(url.hash, '#token=token1');
   assert.equal(calls.length, 0);
   assert.ok(!new URL(await client.paywallUrl({ returnUrl: 'https://app.test' })).searchParams.has('offering'));
   const custom = new TinkerClient({ publicKey: 'pk_live_abc', paywallBaseUrl: 'http://localhost:3000/', getCustomerToken: async () => 't' });
-  assert.ok((await custom.paywallUrl({ returnUrl: 'http://localhost:5173' })).startsWith('http://localhost:3000/paywall?pk=pk_live_abc&token=t&return_url=http%3A%2F%2Flocalhost%3A5173'));
+  assert.ok((await custom.paywallUrl({ returnUrl: 'http://localhost:5173' })).endsWith('http://localhost:3000/paywall?pk=pk_live_abc&return_url=http%3A%2F%2Flocalhost%3A5173#token=t'));
+});
+
+test('paywallUrl keeps the token in the encoded fragment, never in the query', async () => {
+  const token = 'a+b/c=.d e';
+  const client = new TinkerClient({ publicKey: 'pk_live_abc', getCustomerToken: async () => token });
+  const raw = await client.paywallUrl({ returnUrl: 'https://app.test' });
+  const url = new URL(raw);
+  assert.ok(raw.endsWith('#token=a%2Bb%2Fc%3D.d%20e'));
+  assert.ok(!url.search.includes('token') && !url.search.includes('a%2Bb'));
+  assert.equal(new URLSearchParams(url.hash.slice(1)).get('token'), token);
 });
 
 test('token is cached across requests', async () => {
