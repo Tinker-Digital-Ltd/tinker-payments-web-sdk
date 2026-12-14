@@ -286,3 +286,45 @@ test('waitForPayment honours an HTTP-date Retry-After', async () => {
   await client.waitForPayment(awaitPayment, { intervalMs: 5 });
   assert.ok(Date.now() - started >= 900);
 });
+
+test('pay waits for the Retry-After of a 202 before sending the same key again', async () => {
+  const running = { ...ok(inProgress, 202), headers: { 'Retry-After': '2' } };
+  const { client, calls } = setup([running, ok(awaitPayment, 200)]);
+  const started = Date.now();
+  await client.pay({ productId: 'p', method: mobileMoney });
+  assert.ok(Date.now() - started >= 1900);
+  assert.equal(calls[0].headers['Idempotency-Key'], calls[1].headers['Idempotency-Key']);
+});
+
+test('waitForPayment aborts an in-flight poll promptly and passes the signal to fetch', async () => {
+  const seen: (AbortSignal | undefined)[] = [];
+  const fetch: TinkerFetch = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      seen.push(init?.signal);
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+    });
+  const client = new TinkerClient({ publicKey: 'pk_live_abc', fetch, getCustomerToken: async () => 't' });
+  const controller = new AbortController();
+  const waiting = client.waitForPayment(awaitPayment, { intervalMs: 5, signal: controller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  controller.abort();
+  await assert.rejects(waiting, { name: 'AbortError' });
+  assert.equal(seen[0], controller.signal);
+});
+
+test('parallel TOKEN_INVALID answers fetch one new token', async () => {
+  const { client, calls } = setup([fail(401, 'TOKEN_INVALID', 'expired'), ok(awaitPayment)]);
+  let tokenCalls = 0;
+  const parallel = new TinkerClient({
+    publicKey: 'pk_live_abc',
+    fetch: async (url, init) => {
+      calls.push({ url, headers: init?.headers ?? {}, body: null });
+      const stale = init?.headers?.Authorization === 'Bearer token1';
+      return { status: stale ? 401 : 200, text: async () => JSON.stringify(stale ? fail(401, 'TOKEN_INVALID', 'x').body : ok({}).body), headers: new Headers() };
+    },
+    getCustomerToken: async () => `token${++tokenCalls}`
+  });
+  void client;
+  await Promise.all([1, 2, 3, 4, 5].map(() => parallel.getCustomerInfo()));
+  assert.equal(tokenCalls, 2);
+});

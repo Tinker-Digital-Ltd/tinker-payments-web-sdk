@@ -10,6 +10,7 @@ export interface TinkerFetchInit {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  signal?: AbortSignal;
 }
 
 export type TinkerFetch = (url: string, init?: TinkerFetchInit) => Promise<TinkerHttpResponse>;

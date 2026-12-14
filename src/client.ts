@@ -20,7 +20,13 @@ import {
   type WaitForPaymentOptions
 } from './types';
 
+interface RequestOptions {
+  signal?: AbortSignal;
+  onHeaders?: (headers: { get(name: string): string | null }) => void;
+}
+
 const PAY_ATTEMPTS = 5;
+const MAX_RETRY_AFTER_MS = 30000;
 const PAY_RETRY_MS = 1000;
 
 const delay = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -111,8 +117,9 @@ export default class TinkerClient {
     const headers = { 'Idempotency-Key': newIdempotencyKey() };
     for (let attempt = 1; ; attempt++) {
       let payment: Payment | undefined;
+      let retryAfter: string | null = null;
       try {
-        const result = await this.request<Payment>('POST', 'client/payments', body, headers);
+        const result = await this.request<Payment>('POST', 'client/payments', body, headers, { onHeaders: (h) => (retryAfter = h.get('Retry-After')) });
         payment = result.type ? result : undefined;
       } catch (error) {
         const retryable = error instanceof NetworkError || (error instanceof ApiError && error.errorCode === 'INITIATION_UNAVAILABLE');
@@ -126,7 +133,8 @@ export default class TinkerClient {
       if (attempt === PAY_ATTEMPTS) {
         throw new TinkerError('The payment is still being processed; check its status before trying again', 'PAYMENT_IN_PROGRESS');
       }
-      await delay(PAY_RETRY_MS);
+      const hinted = retryAfterMillis(retryAfter);
+      await delay(hinted >= 0 ? Math.min(hinted, MAX_RETRY_AFTER_MS) : PAY_RETRY_MS);
     }
   }
 
@@ -146,8 +154,11 @@ export default class TinkerClient {
       await delay(Math.min(wait, deadline - Date.now()), signal);
       wait = intervalMs;
       try {
-        latest = await (payment.type === 'subscription' ? this.getSubscription(payment.id) : this.getPayment(payment.id));
+        latest = await this.request<Payment>('GET', `client/${payment.type === 'subscription' ? 'subscriptions' : 'payments'}/${encodeURIComponent(payment.id)}`, undefined, undefined, { signal });
       } catch (error) {
+        if (signal?.aborted) {
+          throw signal.reason;
+        }
         const transient = error instanceof NetworkError || (error instanceof ApiError && (error.status === 429 || (error.status ?? 0) >= 500));
         if (!transient) {
           throw error;
@@ -200,10 +211,10 @@ export default class TinkerClient {
     }
   }
 
-  private async request<T>(method: string, path: string, data?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
+  private async request<T>(method: string, path: string, data?: unknown, extraHeaders?: Record<string, string>, options: RequestOptions = {}): Promise<T> {
     const token = await this.currentToken();
     try {
-      return await this.send<T>(method, path, data, token, extraHeaders);
+      return await this.send<T>(method, path, data, token, extraHeaders, options);
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401 || error.errorCode !== 'TOKEN_INVALID') {
         throw error;
@@ -211,11 +222,11 @@ export default class TinkerClient {
       if (this.token === token) {
         this.token = null;
       }
-      return await this.send<T>(method, path, data, await this.currentToken(), extraHeaders);
+      return await this.send<T>(method, path, data, await this.currentToken(), extraHeaders, options);
     }
   }
 
-  private async send<T>(method: string, path: string, data: unknown, token: string, extraHeaders?: Record<string, string>): Promise<T> {
+  private async send<T>(method: string, path: string, data: unknown, token: string, extraHeaders: Record<string, string> | undefined, options: RequestOptions): Promise<T> {
     try {
       const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method,
@@ -227,8 +238,12 @@ export default class TinkerClient {
           'X-Tinker-SDK': `web/${SDK_VERSION}`,
           ...extraHeaders
         },
-        body: data === undefined ? undefined : JSON.stringify(data)
+        body: data === undefined ? undefined : JSON.stringify(data),
+        signal: options.signal
       });
+      if (response.headers) {
+        options.onHeaders?.(response.headers);
+      }
       const text = await response.text();
       let result: unknown;
       try {
