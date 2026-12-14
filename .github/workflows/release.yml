@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: release-${{ github.ref_name }}
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    env:
+      PUBLISH: ${{ github.event_name == 'push' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - id: package
+        name: Tag matches the package version
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if [ "$PUBLISH" = true ] && [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package version $version"
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if npm view "$name@$version" version > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - id: pack
+        name: Pack
+        run: |
+          npm pack --json > pack.json
+          node -e "const p = require('./pack.json')[0]; console.log(p.files.map(f => f.path).join('\n')); require('fs').appendFileSync(process.env.GITHUB_OUTPUT, 'file=' + p.filename + '\nintegrity=' + p.integrity + '\n')"
+      - name: Publish to npm
+        if: env.PUBLISH == 'true' && steps.package.outputs.exists == 'false'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          [ -n "$NODE_AUTH_TOKEN" ] || { echo "::error::Secret NPM_TOKEN is not set"; exit 1; }
+          npm publish "${{ steps.pack.outputs.file }}" --provenance --access public
+      - name: Public package matches
+        if: env.PUBLISH == 'true'
+        env:
+          PACKAGE: ${{ steps.package.outputs.name }}@${{ steps.package.outputs.version }}
+          INTEGRITY: ${{ steps.pack.outputs.integrity }}
+        run: |
+          for i in $(seq 1 30); do
+            published=$(npm view "$PACKAGE" dist.integrity 2> /dev/null || true)
+            [ -n "$published" ] && break
+            sleep 10
+          done
+          if [ "$published" != "$INTEGRITY" ]; then
+            echo "::error::npm has $published, this tag builds $INTEGRITY"
+            exit 1
+          fi
+      - name: Summary
+        env:
+          NAME: ${{ steps.package.outputs.name }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          {
+            if [ "$PUBLISH" = true ]; then echo "## Released $NAME $VERSION"; else echo "## Dry run of $NAME $VERSION: nothing published"; fi
+            echo
+            echo '```sh'
+            echo "npm install $NAME@$VERSION"
+            echo '```'
+            echo
+            echo "- https://www.npmjs.com/package/$NAME/v/$VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
